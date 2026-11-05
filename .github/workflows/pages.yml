@@ -35,10 +35,12 @@ jobs:
         # one line, closed, never crossing itself: checked on grown curves
         run: uv run pytest -q
       - name: Guard the notebooks
-        # Runs every cell headless: a broken cell fails here, not in the browser.
+        # Runs every cell inside the marimo runtime, as `marimo edit` and molab
+        # do (importing the file as a module is not the same: there numba can
+        # cache, inside the notebook it cannot). A broken cell fails here.
         run: |
-          uv run python -c "import unbroken_line; unbroken_line.app.run()"
-          uv run python -c "import unbroken_line_classic; unbroken_line_classic.app.run()"
+          uv run marimo export html unbroken_line.py -o /tmp/check.html --no-sandbox
+          uv run marimo export html unbroken_line_classic.py -o /tmp/check_classic.html --no-sandbox
       - name: Export the pages
         # --no-sandbox: the notebooks have inline PEP 723 deps, and without it
         # marimo stops to ask whether to use a sandboxed venv.

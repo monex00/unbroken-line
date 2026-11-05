@@ -44,6 +44,15 @@ with app.setup:
         def njit(*args, **kwargs):
             return lambda f: f
 
+    # numba keeps compiled kernels on disk next to the source file. Inside a
+    # running notebook each cell is compiled from a temporary file numba
+    # cannot write next to, so caching fails there: compile in memory instead
+    # (a few seconds once per session). Imported as a module (animate.py,
+    # figures.py, tests) the cache works and is kept.
+    import marimo as _marimo
+
+    NUMBA_CACHE = not _marimo.running_in_notebook()
+
     try:
         ROOT = Path(__file__).parent
     except NameError:
@@ -855,7 +864,7 @@ def attraction_reference(P, r, s, L, g):
 
 
 @app.function
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def grid_bins(X, cell):
     """Points X (N, 2) sorted into a uniform grid of square cells (counting
     sort): the points of cell c are order[start[c]:start[c + 1]], and a
@@ -884,7 +893,7 @@ def grid_bins(X, cell):
 
 
 @app.function
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def segment_table(P):
     """For the kernels, in one pass: end point B, length e, midpoint M and
     arc position s of every segment (P[i], P[i+1]), and the total length L."""
@@ -907,7 +916,7 @@ def segment_table(P):
 
 
 @app.function
-@njit(cache=True, parallel=True)
+@njit(cache=NUMBA_CACHE, parallel=True)
 def attraction_kernel(P, r, s, L, cell, cutoff, n_min, fold, lj_floor, f_a):
     """attraction_reference in one numba pass. Segments are binned by their
     midpoint on a grid of cell = cutoff * r_min. A segment can reach
@@ -978,7 +987,7 @@ def attraction(P, r, s, L, g):
 
 
 @app.function
-@njit(cache=True, parallel=True)
+@njit(cache=NUMBA_CACHE, parallel=True)
 def crossings_kernel(P, cell, min_gap, arc_skip, only):
     """crossings() in one numba pass, as a flag per segment: True when the
     segment is in some bad pair. Segments are binned by midpoint; two
@@ -1040,7 +1049,7 @@ def crossings_kernel(P, cell, min_gap, arc_skip, only):
 
 
 @app.function
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def segment_distance(px, py, ux, uy, vx, vy):
     """Distance from point p to segment (u, v), for crossings_kernel."""
     wx = vx - ux
@@ -1151,7 +1160,7 @@ def move_reference(P, F, r, Z, shape, g):
 
 
 @app.function
-@njit(cache=True, parallel=True)
+@njit(cache=NUMBA_CACHE, parallel=True)
 def move_kernel(P, F, r, D, Z, W, H, f_f, f_b, cutoff, f_a, lj_floor, max_move, edge_move):
     """move_reference in one numba pass, node by node."""
     n = P.shape[0]
@@ -1317,7 +1326,7 @@ def grow(R, g, steps, every=10, seed=0, center=None, on_step=None, log=None):
 
 
 @app.function
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def point_to_run(px, py, ox, oy, dx, dy, t0, t1):
     """Distance from p to the run o + t d, t in [t0, t1] (d a unit vector);
     inf if the run is empty."""
@@ -1328,7 +1337,7 @@ def point_to_run(px, py, ox, oy, dx, dy, t0, t1):
 
 
 @app.function
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def folded_gap(ax, ay, bx, by, qx, qy, wx, wy, si, sj, ei, ej, L, skip):
     """Smallest distance between a point x of segment i (a to b) and a point
     y of segment j (q to w) that lie more than `skip` apart along the line;
