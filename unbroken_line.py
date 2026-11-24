@@ -710,20 +710,36 @@ def _(TangleLatex, entry, mo, night):
 
 
 @app.cell
-def _(PAL, entry, grey, mo, night, plt, tone_formula):
+def _(entry, grey, night):
+    # The slow part, once per picture: its brightness T(x), blurred and
+    # contrasted, on a 300 px map. Dragging then only redoes the formula.
+    _g = params(entry, width=300, night=night)
+    tone_T = ((spacing_field(grey, _g) - _g.r_min) / (_g.r_max - _g.r_min)).clip(0, 1) ** (1 / _g.gamma)
+    return (tone_T,)
+
+
+@app.cell
+def _(PAL, mo, tone_T, tone_formula):
     _v = tone_formula.values
-    _g = params(entry, width=300, r_min=_v["rmin"], r_max=max(_v["rmax"], _v["rmin"]),
-                gamma=_v["gamma"], night=night)
-    _R = spacing_field(grey, _g)
-    _fig, _ax = plt.subplots(1, 2, figsize=(6.8, 4.4), facecolor=PAL["bg"])
-    _cmap = ink_cmap(PAL)
-    _ax[0].imshow((_g.r_max - _R) / max(_g.r_max - _g.r_min, 1e-9), cmap=_cmap, vmin=0, vmax=1)
-    _ax[1].imshow(np.clip(INK * _g.r_min / (PACKING * _R), 0, 1), cmap=_cmap, vmin=0, vmax=1)
-    for _a, _t in zip(_ax, ["spacing r(x): dark = tight", "the tone the line will make"]):
-        _a.set_title(_t, color=PAL["ink"], fontsize=9)
-        _a.axis("off")
-    _fig.tight_layout()
-    mo.center(_fig)
+    _rmin, _gamma = _v["rmin"], _v["gamma"]
+    _rmax = max(_v["rmax"], _rmin)
+    _R = _rmin + (_rmax - _rmin) * tone_T**_gamma  # the formula above, on every pixel
+
+    def _ink(cover):
+        """Coverage 0..1 as an image in the page's ink on its ground."""
+        bg, ink = (np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], float)
+                   for c in (PAL["bg"], PAL["ink"]))
+        rgb = bg * (1 - cover[..., None]) + ink * cover[..., None]
+        buf = BytesIO()
+        Image.fromarray(rgb.astype(np.uint8)).save(buf, format="PNG")
+        return mo.vstack([mo.image(buf.getvalue(), width=300)], align="center")
+
+    mo.hstack([
+        mo.vstack([mo.md("spacing $r(\\mathbf x)$: dark = tight"),
+                   _ink((_rmax - _R) / max(_rmax - _rmin, 1e-9))], align="center"),
+        mo.vstack([mo.md("the tone the line will make"),
+                   _ink(np.clip(INK * _rmin / (PACKING * _R), 0, 1))], align="center"),
+    ], justify="center", gap=1)
     return
 
 
@@ -749,6 +765,10 @@ def _(FormulaDAG, entry, grey, mo, night, ready):
     # Measured on the three growths made in advance: points end up 0.62 D
     # apart on average (a piece splits above 1.2 D, a point goes below 0.2 D).
     _point_gap = 0.62
+    # The picture's brightness T(x) on that map, once; dragging redoes only
+    # r(x) = r_min + (r_max - r_min) T(x)^gamma, pixel by pixel.
+    _R0 = spacing_field(grey, _base)
+    _T = ((_R0 - _base.r_min) / (_base.r_max - _base.r_min)).clip(0, 1) ** (1 / _base.gamma)
     _fields = {}
 
     def _field(rmin, rmax, gamma):
@@ -756,7 +776,7 @@ def _(FormulaDAG, entry, grey, mo, night, ready):
         key = (round(rmin, 3), round(rmax, 3), round(gamma, 3))
         if key not in _fields:
             g = replace(_base, r_min=rmin, r_max=max(rmax, rmin), gamma=gamma)
-            R = spacing_field(grey, g)
+            R = g.r_min + (g.r_max - g.r_min) * _T**gamma
             _fields.clear()
             _fields[key] = (R, node_spacing(R, g))
         return _fields[key]
