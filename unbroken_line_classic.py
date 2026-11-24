@@ -16,6 +16,7 @@ with app.setup:
     # cells is importable:  from unbroken_line import Growth, grow, draw, ...
     # animate.py, figures.py and the tests import from this file; the
     # algorithm and the look of the line live here and nowhere else.
+    import base64
     import math
     import os
     import tomllib
@@ -715,31 +716,42 @@ def _(entry, grey, night):
     # contrasted, on a 300 px map. Dragging then only redoes the formula.
     _g = params(entry, width=300, night=night)
     tone_T = ((spacing_field(grey, _g) - _g.r_min) / (_g.r_max - _g.r_min)).clip(0, 1) ** (1 / _g.gamma)
-    return (tone_T,)
+    tone_views = {}  # (r_min, r_max, gamma) -> the two maps, drawn once
+    return tone_T, tone_views
 
 
 @app.cell
-def _(PAL, mo, tone_T, tone_formula):
+def _(PAL, mo, tone_T, tone_formula, tone_views):
+    # The widget also reports where the mouse hovers, which reruns this cell;
+    # the maps are redrawn only when a number changes, otherwise the very
+    # same output comes back and nothing on the page blinks.
     _v = tone_formula.values
-    _rmin, _gamma = _v["rmin"], _v["gamma"]
-    _rmax = max(_v["rmax"], _rmin)
-    _R = _rmin + (_rmax - _rmin) * tone_T**_gamma  # the formula above, on every pixel
+    _key = (round(_v["rmin"], 3), round(_v["rmax"], 3), round(_v["gamma"], 3))
+    if _key not in tone_views:
+        _rmin, _gamma = _key[0], _key[2]
+        _rmax = max(_key[1], _rmin)
+        _R = _rmin + (_rmax - _rmin) * tone_T**_gamma  # the formula above, on every pixel
+        _bg, _ink = (np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], float)
+                     for c in (PAL["bg"], PAL["ink"]))
 
-    def _ink(cover):
-        """Coverage 0..1 as an image in the page's ink on its ground."""
-        bg, ink = (np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], float)
-                   for c in (PAL["bg"], PAL["ink"]))
-        rgb = bg * (1 - cover[..., None]) + ink * cover[..., None]
-        buf = BytesIO()
-        Image.fromarray(rgb.astype(np.uint8)).save(buf, format="PNG")
-        return mo.vstack([mo.image(buf.getvalue(), width=300)], align="center")
+        def _map(title, cover):
+            """Coverage 0..1 in the page's ink on its ground, inline in the page."""
+            rgb = _bg * (1 - cover[..., None]) + _ink * cover[..., None]
+            buf = BytesIO()
+            Image.fromarray(rgb.astype(np.uint8)).save(buf, format="PNG")
+            src = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+            return (f'<figure style="margin:0;text-align:center"><figcaption>{title}</figcaption>'
+                    f'<img src="{src}" width="300" alt="{title}"></figure>')
 
-    mo.hstack([
-        mo.vstack([mo.md("spacing $r(\\mathbf x)$: dark = tight"),
-                   _ink((_rmax - _R) / max(_rmax - _rmin, 1e-9))], align="center"),
-        mo.vstack([mo.md("the tone the line will make"),
-                   _ink(np.clip(INK * _rmin / (PACKING * _R), 0, 1))], align="center"),
-    ], justify="center", gap=1)
+        if len(tone_views) > 64:
+            tone_views.clear()
+        tone_views[_key] = mo.Html(
+            '<div style="display:flex;gap:1.5rem;justify-content:center;flex-wrap:wrap">'
+            + _map("spacing r(x): dark = tight", (_rmax - _R) / max(_rmax - _rmin, 1e-9))
+            + _map("the tone the line will make", np.clip(INK * _rmin / (PACKING * _R), 0, 1))
+            + "</div>"
+        )
+    tone_views[_key]
     return
 
 
@@ -898,7 +910,7 @@ def _(TangleLatex, mo, night):
 
 @app.cell
 def _():
-    nudge_rings = {}  # (f_b, f_f, f_a) -> (curve, Growth): each ring grown once
+    nudge_rings = {}  # (f_b, f_f, f_a) -> the ring grown with them and its picture, once
     return (nudge_rings,)
 
 
@@ -906,21 +918,27 @@ def _():
 def _(PAL, mo, nudge_rings, nudges, nudges_run, plt):
     if not HAVE_NUMBA:
         mo.stop(not nudges_run.value, mo.md("Press **grow**. In the browser this takes a minute."))
-    # committed_values change when you let go, not while you drag
+    # committed_values change when you let go, not while you drag; hovering
+    # reruns this cell too, and then the same output comes back unchanged
     _v = nudges.committed_values
     _key = (round(_v["fb"], 3), round(_v["ff"], 3), round(_v["fa"], 3))
     if _key not in nudge_rings:
         _g = Growth(width=80, r_min=3.0, r_max=3.0, f_b=_key[0], f_f=_key[1], f_a=_key[2],
                     max_nodes=60_000)
-        nudge_rings[_key] = (grow(np.full((80, 80), 3.0), _g, 2500, every=10**9)[-1], _g)
-    _P, _g = nudge_rings[_key]
-    _fig = plt.figure(figsize=(3.6, 3.6), facecolor=PAL["bg"])
-    draw(_fig.add_axes([0, 0, 1, 1]), polish(_P, _g), (80, 80), PAL, width=INK * _g.r_min)
-    mo.vstack([
-        mo.center(_fig),
-        mo.center(mo.md(f"{len(_P):,} points · line {curve_length(_P):,.0f} px long · "
-                        f"{len(crossings(_P, _g.gap * _g.r_min, _g.r_min))} crossings")),
-    ])
+        _P = grow(np.full((80, 80), 3.0), _g, 2500, every=10**9)[-1]
+        _fig = plt.figure(figsize=(3.6, 3.6), facecolor=PAL["bg"])
+        draw(_fig.add_axes([0, 0, 1, 1]), polish(_P, _g), (80, 80), PAL, width=INK * _g.r_min)
+        _buf = BytesIO()
+        _fig.savefig(_buf, format="png", dpi=100, facecolor=PAL["bg"])
+        plt.close(_fig)
+        _src = "data:image/png;base64," + base64.b64encode(_buf.getvalue()).decode()
+        nudge_rings[_key] = mo.Html(
+            f'<div style="text-align:center"><img src="{_src}" width="360" '
+            f'alt="a ring grown on blank paper"><p>{len(_P):,} points · line '
+            f'{curve_length(_P):,.0f} px long · '
+            f'{len(crossings(_P, _g.gap * _g.r_min, _g.r_min))} crossings</p></div>'
+        )
+    nudge_rings[_key]
     return
 
 
