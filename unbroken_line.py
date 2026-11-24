@@ -271,12 +271,16 @@ def _(mo):
 def _(mo):
     width = mo.ui.slider(100, 1200, step=25, value=350, label="width", show_value=True)
     steps = mo.ui.slider(500, 10000, step=500, value=6000, label="at most steps", show_value=True)
+    # cores for the growth: THREADS by default (kind to a laptop); on a big
+    # machine, such as a molab server, slide it up to all of them
+    threads = mo.ui.slider(1, max(os.cpu_count() or 1, THREADS if HAVE_NUMBA else 1), value=THREADS if HAVE_NUMBA else 1,
+                           label="threads", show_value=True)
     run = mo.ui.run_button(label="grow")
     # In the browser (Pyodide) there are no compiled kernels and one core:
     # a whole picture would take the best part of an hour, so growing is
     # left to the notebook run on a computer.
     if HAVE_NUMBA:
-        _out = mo.hstack([width, steps, run], justify="start")
+        _out = mo.hstack([width, steps, threads, run], justify="start")
     else:
         _out = mo.callout(mo.md(
             "This page runs in your browser, without the compiled code that makes the "
@@ -285,13 +289,14 @@ def _(mo):
             "`uv run marimo edit unbroken_line.py` in a copy of the "
             "[repository](https://github.com/monex00/unbroken-line)."), kind="info")
     _out
-    return run, steps, width
+    return run, steps, threads, width
 
 
 @app.cell
-def _(R, g, mo, run, start_x, start_y, steps):
+def _(R, g, mo, run, start_x, start_y, steps, threads):
     mo.stop(not HAVE_NUMBA)
     mo.stop(not run.value, mo.md("Press **grow**."))
+    numba.set_num_threads(min(threads.value, numba.config.NUMBA_NUM_THREADS))
     with mo.status.progress_bar(total=steps.value, title="growing", remove_on_exit=True) as _bar:
         snaps = grow(R, g, steps.value, every=50, center=(start_x.value, start_y.value),
                      on_step=lambda s, P: _bar.update())
