@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["marimo", "numpy", "scipy", "matplotlib", "pillow", "numba"]
+# dependencies = ["marimo", "numpy", "scipy", "matplotlib", "pillow", "numba", "wigglystuff>=0.6"]
 # ///
 
 import marimo
@@ -635,6 +635,267 @@ def _(mo):
     What it is not: a pen of fixed width never reaches solid black, so the
     contrast comes from opening the lights, not from filling the darks.
     """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## Bonus: the formulas, live
+
+    While putting this notebook together I came across two new widgets in
+    [wigglystuff](https://github.com/koaning/wigglystuff): `TangleLatex`, a
+    formula whose numbers you drag, and `FormulaDAG`, formulas wired into a
+    graph that recompute as you drag. I could not resist: here are three of
+    the formulas above, rewritten with them.
+
+    ### 1. The formula of the title
+
+    Drag $r_{\min}$, $r_{\max}$ or $\gamma$ sideways inside the formula, or
+    click one to type a number, and the map of the painting picked at the top
+    follows. Hover the underlined parts for what they mean.
+    """)
+    return
+
+
+@app.cell
+async def _():
+    import sys as _sys
+
+    # In the browser (Pyodide) marimo does not fetch wigglystuff by itself:
+    # install it from PyPI first (pure Python, a few seconds).
+    if "pyodide" in _sys.modules:
+        import micropip as _micropip
+
+        await _micropip.install("wigglystuff")
+    from wigglystuff import FormulaDAG, TangleLatex
+
+    return FormulaDAG, TangleLatex
+
+
+@app.cell
+def _(TangleLatex, entry, mo, night):
+    _g = params(entry)
+    tone_formula = mo.ui.anywidget(
+        TangleLatex(
+            latex=(
+                r"r(\mathbf x) = \note{dark}{\tangle{rmin}}"
+                r" + (\note{light}{\tangle{rmax}} - \tangle{rmin})"
+                r"\,\note{tone}{T(\mathbf x)}^{\note{curve}{\tangle{gamma}}}"
+            ),
+            parameters={
+                "rmin": {"value": _g.r_min, "min_value": 1.0, "max_value": 6.0, "step": 0.1,
+                         "digits": 1},
+                "rmax": {"value": _g.r_max, "min_value": 4.0, "max_value": 24.0, "step": 0.5,
+                         "digits": 1},
+                "gamma": {"value": _g.gamma, "min_value": 0.5, "max_value": 4.0, "step": 0.1,
+                          "digits": 1},
+            },
+            notes={
+                "dark": "spacing in the darkest tone, px",
+                "light": "spacing in the lightest tone, px",
+                "tone": "brightness of the picture here, from 0 (darkest) to 1 (lightest)",
+                "curve": "above 1, more of the picture stays dense",
+            },
+            theme="dark" if night else "light",
+        )
+    )
+    tone_formula
+    return (tone_formula,)
+
+
+@app.cell
+def _(PAL, entry, grey, mo, night, plt, tone_formula):
+    _v = tone_formula.values
+    _g = params(entry, width=300, r_min=_v["rmin"], r_max=max(_v["rmax"], _v["rmin"]),
+                gamma=_v["gamma"], night=night)
+    _R = spacing_field(grey, _g)
+    _fig, _ax = plt.subplots(1, 2, figsize=(6.8, 4.4), facecolor=PAL["bg"])
+    _cmap = ink_cmap(PAL)
+    _ax[0].imshow((_g.r_max - _R) / max(_g.r_max - _g.r_min, 1e-9), cmap=_cmap, vmin=0, vmax=1)
+    _ax[1].imshow(np.clip(INK * _g.r_min / (PACKING * _R), 0, 1), cmap=_cmap, vmin=0, vmax=1)
+    for _a, _t in zip(_ax, ["spacing r(x): dark = tight", "the tone the line will make"]):
+        _a.set_title(_t, color=PAL["ink"], fontsize=9)
+        _a.axis("off")
+    _fig.tight_layout()
+    mo.center(_fig)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### 2. From the picture to the length of the line
+
+    Strands $r$ apart that fill a pixel hold about $1/(0.93\,r)$ pixels of
+    line ($0.93$: grown strands settle a little tighter than $r$). Add that
+    up over the picture and you know how long the line will be, and how many
+    points it will need, before growing it. Drag a number in any formula and
+    watch the change ripple down; hover a formula to see what feeds what.
+    """)
+    return
+
+
+@app.cell
+def _(FormulaDAG, entry, grey, mo, night, ready):
+    # The same map the growth made in advance used (its width, its palette),
+    # so the prediction can be checked against it below.
+    _base = ready[2] if ready else params(entry, night=night)
+    # Measured on the three growths made in advance: points end up 0.62 D
+    # apart on average (a piece splits above 1.2 D, a point goes below 0.2 D).
+    _point_gap = 0.62
+    _fields = {}
+
+    def _field(rmin, rmax, gamma):
+        """r(x) and the node spacing D(x) on the whole map, for these knobs."""
+        key = (round(rmin, 3), round(rmax, 3), round(gamma, 3))
+        if key not in _fields:
+            g = replace(_base, r_min=rmin, r_max=max(rmax, rmin), gamma=gamma)
+            R = spacing_field(grey, g)
+            _fields.clear()
+            _fields[key] = (R, node_spacing(R, g))
+        return _fields[key]
+
+    def _number(value, lo, hi, step, symbol, label):
+        return {"value": value, "min_value": lo, "max_value": hi, "step": step, "digits": 1,
+                "display": "symbol", "symbol": symbol, "label": label}
+
+    map_width = _base.width
+    line_dag = mo.ui.anywidget(
+        FormulaDAG(
+            {
+                "r": {
+                    "tex": r"r(\mathbf x) = \tangle{rmin} + (\tangle{rmax} - \tangle{rmin})"
+                           r"\,T(\mathbf x)^{\tangle{gamma}}",
+                    "label": "mean spacing, px",
+                    "digits": 2,
+                    "fn": lambda rmin, rmax, gamma: _field(rmin, rmax, gamma)[0].mean(),
+                },
+                "L": {
+                    "tex": r"L \approx \sum_{\mathbf x} \frac{1}{0.93\,\use{r}}",
+                    "label": "line length, px",
+                    "digits": 0,
+                    "fn": lambda rmin, rmax, gamma: (1 / (PACKING * _field(rmin, rmax, gamma)[0])).sum(),
+                },
+                "widths": {
+                    "tex": r"\frac{\use{L}}{\note{map}{W}}",
+                    "symbol": r"L/W",
+                    "label": "times the picture's width",
+                    "digits": 0,
+                    "fn": lambda L: L / map_width,
+                },
+                "N": {
+                    "tex": r"N \approx \sum_{\mathbf x} \frac{1}{0.93\,\use{r}\cdot\note{gap}{0.62\,D(\mathbf x)}}",
+                    "label": "points on the line",
+                    "digits": 0,
+                    "fn": lambda rmin, rmax, gamma: (
+                        1 / (PACKING * _field(rmin, rmax, gamma)[0]
+                             * _point_gap * _field(rmin, rmax, gamma)[1])
+                    ).sum(),
+                },
+            },
+            parameters={
+                "rmin": _number(_base.r_min, 1.0, 6.0, 0.1, r"r_{\min}", "spacing in the darks, px"),
+                "rmax": _number(_base.r_max, 4.0, 24.0, 0.5, r"r_{\max}", "spacing in the lights, px"),
+                "gamma": _number(_base.gamma, 0.5, 4.0, 0.1, r"\gamma", "tone curve"),
+            },
+            notes={
+                "map": f"the width of the map: {map_width} px",
+                "gap": "average gap between points, measured; D = 0.4 r, at most 0.8 r_min",
+            },
+            theme="dark" if night else "light",
+        )
+    )
+    line_dag
+    return line_dag, map_width
+
+
+@app.cell
+def _(line_dag, map_width, mo, ready):
+    # The prediction against the line that actually grew, with the knobs it grew with.
+    _out = line_dag.outputs
+    _text = (f"Predicted: a line **{_out['widths']:.0f}** times the picture's width, "
+             f"**{_out['N']:,.0f}** points.")
+    if ready:
+        _P, _g = ready[0][-1], ready[2]
+        _text += (f" The growth made in advance, with $r_{{\\min}} = {_g.r_min:g}$, "
+                  f"$r_{{\\max}} = {_g.r_max:g}$, $\\gamma = {_g.gamma:g}$, came out at "
+                  f"**{curve_length(_P) / map_width:.0f}** widths and **{len(_P):,}** points.")
+    mo.md(_text)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### 3. The three nudges
+
+    The step of section 1, with its three strengths written in. Let go of a
+    number and a ring grows on blank paper with them, $r = 3$ pixels
+    everywhere, as in section 5: no trembling, no growth; little smoothing, a
+    ragged coral; strong push and pull, a tidy maze.
+    """)
+    return
+
+
+@app.cell
+def _(TangleLatex, mo, night):
+    nudges = mo.ui.anywidget(
+        TangleLatex(
+            latex=(
+                r"\mathbf p_i \leftarrow \mathbf p_i"
+                r" + \note{tremble}{\tangle{fb}\,D\,\mathbf z_i}"
+                r" + \note{smooth}{\tangle{ff}\left(\tfrac12(\mathbf p_{i-1} + \mathbf p_{i+1})"
+                r" - \mathbf p_i\right)}"
+                r" + \note{push}{\tangle{fa}\,\mathbf A_i}"
+            ),
+            parameters={
+                "fb": {"value": Growth.f_b, "min_value": 0.0, "max_value": 0.3, "step": 0.01,
+                       "digits": 2},
+                "ff": {"value": Growth.f_f, "min_value": 0.01, "max_value": 0.4, "step": 0.01,
+                       "digits": 2},
+                "fa": {"value": Growth.f_a, "min_value": 0.005, "max_value": 0.08,
+                       "step": 0.005, "digits": 3},
+            },
+            notes={
+                "tremble": "a random kick: the engine, it makes the line longer",
+                "smooth": "a pull towards the midpoint of the two neighbours",
+                "push": "push from strands closer than r, pull from ones a little further",
+            },
+            theme="dark" if night else "light",
+        )
+    )
+    # in the browser a growth takes a minute, so it waits for the button
+    nudges_run = mo.ui.run_button(label="grow")
+    mo.vstack([nudges, nudges_run] if not HAVE_NUMBA else [nudges])
+    return nudges, nudges_run
+
+
+@app.cell
+def _():
+    nudge_rings = {}  # (f_b, f_f, f_a) -> (curve, Growth): each ring grown once
+    return (nudge_rings,)
+
+
+@app.cell
+def _(PAL, mo, nudge_rings, nudges, nudges_run, plt):
+    if not HAVE_NUMBA:
+        mo.stop(not nudges_run.value, mo.md("Press **grow**. In the browser this takes a minute."))
+    # committed_values change when you let go, not while you drag
+    _v = nudges.committed_values
+    _key = (round(_v["fb"], 3), round(_v["ff"], 3), round(_v["fa"], 3))
+    if _key not in nudge_rings:
+        _g = Growth(width=80, r_min=3.0, r_max=3.0, f_b=_key[0], f_f=_key[1], f_a=_key[2],
+                    max_nodes=60_000)
+        nudge_rings[_key] = (grow(np.full((80, 80), 3.0), _g, 2500, every=10**9)[-1], _g)
+    _P, _g = nudge_rings[_key]
+    _fig = plt.figure(figsize=(3.6, 3.6), facecolor=PAL["bg"])
+    draw(_fig.add_axes([0, 0, 1, 1]), polish(_P, _g), (80, 80), PAL, width=INK * _g.r_min)
+    mo.vstack([
+        mo.center(_fig),
+        mo.center(mo.md(f"{len(_P):,} points · line {curve_length(_P):,.0f} px long · "
+                        f"{len(crossings(_P, _g.gap * _g.r_min, _g.r_min))} crossings")),
+    ])
     return
 
 
