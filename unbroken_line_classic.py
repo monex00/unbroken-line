@@ -485,7 +485,9 @@ def _(mo):
 
     The same spacing everywhere, $r = 3$ pixels, on a small square. Change
     the three nudges and grow: no trembling, no growth; little smoothing, a
-    ragged coral; strong push and pull, a tidy maze.
+    ragged coral; strong push and pull, a tidy maze. (From about $f_A = 0.06$
+    the points overshoot and bounce back at every step, and the line shakes
+    by itself: then it can grow even without trembling.)
     """)
     return
 
@@ -741,7 +743,8 @@ def _(PAL, mo, tone_T, tone_formula, tone_views):
             Image.fromarray(rgb.astype(np.uint8)).save(buf, format="PNG")
             src = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
             return (f'<figure style="margin:0;text-align:center"><figcaption>{title}</figcaption>'
-                    f'<img src="{src}" width="300" alt="{title}"></figure>')
+                    f'<img src="{src}" width="300" style="display:block;margin:0 auto" '
+                    f'alt="{title}"></figure>')
 
         if len(tone_views) > 64:
             tone_views.clear()
@@ -869,8 +872,9 @@ def _(mo):
 
     The step of section 1, with its three strengths written in. Let go of a
     number and a ring grows on blank paper with them, $r = 3$ pixels
-    everywhere, as in section 5: no trembling, no growth; little smoothing, a
-    ragged coral; strong push and pull, a tidy maze.
+    everywhere, as in section 5: no trembling, no growth (unless the push is
+    so strong that the line shakes by itself); little smoothing, a ragged
+    coral; strong push and pull, a tidy maze.
     """)
     return
 
@@ -934,6 +938,7 @@ def _(PAL, mo, nudge_rings, nudges, nudges_run, plt):
         _src = "data:image/png;base64," + base64.b64encode(_buf.getvalue()).decode()
         nudge_rings[_key] = mo.Html(
             f'<div style="text-align:center"><img src="{_src}" width="360" '
+            f'style="display:block;margin:0 auto" '
             f'alt="a ring grown on blank paper"><p>{len(_P):,} points · line '
             f'{curve_length(_P):,.0f} px long · '
             f'{len(crossings(_P, _g.gap * _g.r_min, _g.r_min))} crossings</p></div>'
