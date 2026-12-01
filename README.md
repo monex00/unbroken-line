@@ -47,11 +47,10 @@ uv run marimo edit unbroken_line.py
 
 Pick a painting and drag the slider to watch it grow (three of them are grown
 in advance and show at once), move the tone sliders, then press **grow** to
-grow it again your way, or drop in your own picture. At the end, a bonus: three
+grow it again your way, or drop in your own picture. At the end, a bonus: two
 of the formulas rewritten with [wigglystuff](https://github.com/koaning/wigglystuff)'s
-`TangleLatex` and `FormulaDAG`, so you drag the numbers inside the formula
-itself. App mode, without the code
-showing:
+`TangleLatex`, so you drag the numbers inside the formula itself. App mode,
+without the code showing:
 
 ```bash
 uv run marimo run unbroken_line.py

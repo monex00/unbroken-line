@@ -651,11 +651,10 @@ def _(mo):
     mo.md(r"""
     ## Bonus: the formulas, live
 
-    While putting this notebook together I came across two new widgets in
+    While putting this notebook together I came across a new widget in
     [wigglystuff](https://github.com/koaning/wigglystuff): `TangleLatex`, a
-    formula whose numbers you drag, and `FormulaDAG`, formulas wired into a
-    graph that recompute as you drag. I could not resist: here are three of
-    the formulas above, rewritten with them.
+    formula whose numbers you drag. I could not resist: here are two of the
+    formulas above, rewritten with it.
 
     ### 1. The formula of the title
 
@@ -676,9 +675,9 @@ async def _():
         import micropip as _micropip
 
         await _micropip.install("wigglystuff")
-    from wigglystuff import FormulaDAG, TangleLatex
+    from wigglystuff import TangleLatex
 
-    return FormulaDAG, TangleLatex
+    return (TangleLatex,)
 
 
 @app.cell
@@ -761,114 +760,7 @@ def _(PAL, mo, tone_T, tone_formula, tone_views):
 @app.cell
 def _(mo):
     mo.md(r"""
-    ### 2. From the picture to the length of the line
-
-    Strands $r$ apart that fill a pixel hold about $1/(0.93\,r)$ pixels of
-    line ($0.93$: grown strands settle a little tighter than $r$). Add that
-    up over the picture and you know how long the line will be, and how many
-    points it will need, before growing it. Drag a number in any formula and
-    watch the change ripple down; hover a formula to see what feeds what.
-    """)
-    return
-
-
-@app.cell
-def _(FormulaDAG, entry, grey, mo, night, ready):
-    # The same map the growth made in advance used (its width, its palette),
-    # so the prediction can be checked against it below.
-    _base = ready[2] if ready else params(entry, night=night)
-    # Measured on the three growths made in advance: points end up 0.62 D
-    # apart on average (a piece splits above 1.2 D, a point goes below 0.2 D).
-    _point_gap = 0.62
-    # The picture's brightness T(x) on that map, once; dragging redoes only
-    # r(x) = r_min + (r_max - r_min) T(x)^gamma, pixel by pixel.
-    _R0 = spacing_field(grey, _base)
-    _T = ((_R0 - _base.r_min) / (_base.r_max - _base.r_min)).clip(0, 1) ** (1 / _base.gamma)
-    _fields = {}
-
-    def _field(rmin, rmax, gamma):
-        """r(x) and the node spacing D(x) on the whole map, for these knobs."""
-        key = (round(rmin, 3), round(rmax, 3), round(gamma, 3))
-        if key not in _fields:
-            g = replace(_base, r_min=rmin, r_max=max(rmax, rmin), gamma=gamma)
-            R = g.r_min + (g.r_max - g.r_min) * _T**gamma
-            _fields.clear()
-            _fields[key] = (R, node_spacing(R, g))
-        return _fields[key]
-
-    def _number(value, lo, hi, step, symbol, label):
-        return {"value": value, "min_value": lo, "max_value": hi, "step": step, "digits": 1,
-                "display": "symbol", "symbol": symbol, "label": label}
-
-    map_width = _base.width
-    line_dag = mo.ui.anywidget(
-        FormulaDAG(
-            {
-                "r": {
-                    "tex": r"r(\mathbf x) = \tangle{rmin} + (\tangle{rmax} - \tangle{rmin})"
-                           r"\,T(\mathbf x)^{\tangle{gamma}}",
-                    "label": "mean spacing, px",
-                    "digits": 2,
-                    "fn": lambda rmin, rmax, gamma: _field(rmin, rmax, gamma)[0].mean(),
-                },
-                "L": {
-                    "tex": r"L \approx \sum_{\mathbf x} \frac{1}{0.93\,\use{r}}",
-                    "label": "line length, px",
-                    "digits": 0,
-                    "fn": lambda rmin, rmax, gamma: (1 / (PACKING * _field(rmin, rmax, gamma)[0])).sum(),
-                },
-                "widths": {
-                    "tex": r"\frac{\use{L}}{\note{map}{W}}",
-                    "symbol": r"L/W",
-                    "label": "times the picture's width",
-                    "digits": 0,
-                    "fn": lambda L: L / map_width,
-                },
-                "N": {
-                    "tex": r"N \approx \sum_{\mathbf x} \frac{1}{0.93\,\use{r}\cdot\note{gap}{0.62\,D(\mathbf x)}}",
-                    "label": "points on the line",
-                    "digits": 0,
-                    "fn": lambda rmin, rmax, gamma: (
-                        1 / (PACKING * _field(rmin, rmax, gamma)[0]
-                             * _point_gap * _field(rmin, rmax, gamma)[1])
-                    ).sum(),
-                },
-            },
-            parameters={
-                "rmin": _number(_base.r_min, 1.0, 6.0, 0.1, r"r_{\min}", "spacing in the darks, px"),
-                "rmax": _number(_base.r_max, 4.0, 24.0, 0.5, r"r_{\max}", "spacing in the lights, px"),
-                "gamma": _number(_base.gamma, 0.5, 4.0, 0.1, r"\gamma", "tone curve"),
-            },
-            notes={
-                "map": f"the width of the map: {map_width} px",
-                "gap": "average gap between points, measured; D = 0.4 r, at most 0.8 r_min",
-            },
-            theme="dark" if night else "light",
-        )
-    )
-    line_dag
-    return line_dag, map_width
-
-
-@app.cell
-def _(line_dag, map_width, mo, ready):
-    # The prediction against the line that actually grew, with the knobs it grew with.
-    _out = line_dag.outputs
-    _text = (f"Predicted: a line **{_out['widths']:.0f}** times the picture's width, "
-             f"**{_out['N']:,.0f}** points.")
-    if ready:
-        _P, _g = ready[0][-1], ready[2]
-        _text += (f" The growth made in advance, with $r_{{\\min}} = {_g.r_min:g}$, "
-                  f"$r_{{\\max}} = {_g.r_max:g}$, $\\gamma = {_g.gamma:g}$, came out at "
-                  f"**{curve_length(_P) / map_width:.0f}** widths and **{len(_P):,}** points.")
-    mo.md(_text)
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ### 3. The three nudges
+    ### 2. The three nudges
 
     The step of section 1, with its three strengths written in. Let go of a
     number and a ring grows on blank paper with them, $r = 3$ pixels
